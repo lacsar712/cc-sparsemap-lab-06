@@ -135,6 +135,112 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         payload = body or {}
         return json_bytes(gate.run_probe(str(payload.get("text") or ""), str(payload.get("hex") or ""))) + (None, None, None)
 
+    # —— sparsemap-06：缺摘要锁 / 一致性出报写口 / 三面对账 ——
+    if method == "GET" and path == "/api/summary-lock/board":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.summary_lock import board as lock_board
+        return json_bytes(lock_board()) + (None, None, None)
+    if method == "GET" and path == "/api/summary-lock/assess":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.summary_lock import assess_order
+        q = req.query
+        data = assess_order(
+            ref=q.get("ref") or "",
+            vol_code=q.get("vol_code") or "",
+            snap_code=q.get("snap_code") or "",
+            order_key=q.get("order_key") or "",
+        )
+        return json_bytes(data) + (None, None, None)
+    if method == "GET" and path == "/api/snaps/route":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.snaps_svc import route_policy
+        q = req.query
+        data = route_policy(
+            ref=q.get("ref") or "",
+            snap_code=q.get("snap_code") or "",
+            vol_code=q.get("vol_code") or "",
+        )
+        return json_bytes(data) + (None, None, None)
+    if method == "GET" and path == "/api/promotes/appendix":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.promotes_svc import appendix_view
+        return json_bytes(appendix_view(req.query.get("ref") or "")) + (None, None, None)
+    if method == "GET" and path == "/api/reports/reconcile":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.reports_svc import reconcile
+        return json_bytes(reconcile()) + (None, None, None)
+    if method == "GET" and path == "/api/reports/board":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.reports_svc import board as reports_board
+        return json_bytes(reports_board()) + (None, None, None)
+    if method == "GET" and path == "/api/reports/lock":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.summary_lock import assess_order
+        q = req.query
+        data = assess_order(
+            ref=q.get("ref") or q.get("vol_code") or "",
+            vol_code=q.get("vol_code") or "",
+            snap_code=q.get("snap_code") or "",
+        )
+        return json_bytes(data) + (None, None, None)
+    if method == "GET" and path.startswith("/api/reports/") and path.endswith("/edges"):
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.reports_svc import list_edges
+        code = path[len("/api/reports/"):-len("/edges")]
+        return json_bytes({"report_code": code, "edges": list_edges(code)}) + (None, None, None)
+    if method == "POST" and path in ("/api/reports", "/api/reports/issue"):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.reports_svc import issue_report
+        from services.summary_lock import SummaryLockClosedError
+        try:
+            item = issue_report(body or {}, user["username"])
+        except SummaryLockClosedError as exc:
+            return json_bytes(
+                {"error": str(exc), "code": "SUMMARY_LOCK_CLOSED", "lock": exc.assessment},
+                409,
+            ) + (None, None, None)
+        except ValueError as exc:
+            return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+        return json_bytes({"item": item, "created": bool(item.get("created", True))}) + (None, None, None)
+    if method == "POST" and path == "/api/reports/shadow":
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.reports_svc import record_shadow
+        try:
+            item = record_shadow(body or {}, user["username"])
+        except ValueError as exc:
+            return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
+
     if path.startswith("/api/map/") and method == "POST":
         try:
             require_login(req)
@@ -212,8 +318,16 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             svc = import_module("services." + modname)
             try:
                 item = svc.create_item(body or {}, user["username"])
-            except ValueError as exc:
-                return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+            except Exception as exc:
+                # 缺摘要锁闭合统一回 409 并带锁态拒因，供三页渲染同一口径。
+                if type(exc).__name__ == "SummaryLockClosedError":
+                    lock = getattr(exc, "assessment", None)
+                    return json_bytes(
+                        {"error": str(exc), "code": "SUMMARY_LOCK_CLOSED", "lock": lock}, 409
+                    ) + (None, None, None)
+                if isinstance(exc, ValueError):
+                    return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+                raise
             return json_bytes({"item": item}) + (None, None, None)
         if path.startswith(base + "/") and path.endswith("/status") and method == "POST":
             try:

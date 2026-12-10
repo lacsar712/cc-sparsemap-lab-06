@@ -612,9 +612,19 @@ def promote_gate(flags: dict[str, Any] | None) -> dict[str, Any]:
         ("snap_pinned", "快照已钉", "该卷已有钉住的快照", "还没有钉住的快照"),
     ]
     checks = []
+    extra_detail = {
+        "extents_clean": flags.get("extent_bad") or flags.get("overlaps") or [],
+        "punches_aligned": flags.get("punch_bad") or [],
+        "scrub_match": flags.get("scrub_bad") or [],
+    }
     for key, title, ok_detail, bad_detail in spec:
         ok = bool(flags.get(key))
-        checks.append({"title": title, "ok": ok, "detail": ok_detail if ok else bad_detail})
+        detail = ok_detail if ok else bad_detail
+        if not ok and key in extra_detail:
+            bits = [str(x) for x in extra_detail[key] if x]
+            if bits:
+                detail = bad_detail + "（" + "；".join(bits[:4]) + "）"
+        checks.append({"title": title, "ok": ok, "detail": detail})
     ready = all(item["ok"] for item in checks) and bool(flags.get("found", True))
     if flags.get("found") is False:
         ready = False
@@ -656,22 +666,40 @@ def flags_from_rows(vol, extents, punches, journals, scrubs, snaps) -> dict[str,
         if not res.get("ok"):
             punch_bad.append(str(res.get("reason")))
     scrub_bad: list[str] = []
-    if not scrubs:
-        scrub_bad.append("没有扫描")
-    else:
-        for item in scrubs:
-            host = ext_by.get(str(item.get("ext_code") or ""))
-            if not host:
-                scrub_bad.append("扫描缺区段")
-                continue
+    scrub_rows_by_ext: dict[str, list[dict]] = {}
+    for item in scrubs or []:
+        scrub_rows_by_ext.setdefault(str(item.get("ext_code") or ""), []).append(item)
+    # 齐套口径：每一条在册区段都至少要有一条重算相符的扫描摘要；
+    # 任何一条不符/阻断摘要、缺摘要区段或悬空扫描都算未齐，杜绝“有几条好扫描就亮绿”。
+    for item in extents or []:
+        code = str(item.get("ext_code") or "")
+        host = ext_by.get(code)
+        rows = scrub_rows_by_ext.get(code, [])
+        if host is None:
+            continue
+        if not rows:
+            scrub_bad.append("区段 " + code + " 缺少校验扫描摘要")
+            continue
+        matched_any = False
+        for srow in rows:
             res = scrub_extent(
                 host.get("start_lba"),
                 host.get("length_sec"),
-                item.get("expect_crc"),
+                srow.get("expect_crc"),
                 capacity=cap if cap > 0 else None,
+                require_align=False,
             )
-            if not res.get("match"):
-                scrub_bad.append(str(res.get("reason") or "校验和不符"))
+            if res.get("match"):
+                matched_any = True
+            else:
+                scrub_bad.append(
+                    "扫描 " + str(srow.get("scrub_code") or code) + " 校验和不符:" + str(res.get("reason") or "")
+                )
+        if not matched_any:
+            scrub_bad.append("区段 " + code + " 没有相符的扫描摘要")
+    for code, rows in scrub_rows_by_ext.items():
+        if code not in ext_by:
+            scrub_bad.append("扫描 " + str(rows[0].get("scrub_code") or code) + " 挂靠的区段不存在")
     return {
         "found": found,
         "volume_ready": bool(volume_ready and found),

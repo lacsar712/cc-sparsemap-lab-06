@@ -28,6 +28,18 @@
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
     </section>
+    <section class="card lock-card">
+      <div class="card-head">
+        <h2>快照钉路由策略 · 缺摘要锁</h2>
+        <span class="muted">route_ready = 快照已钉住 且 扫描摘要齐套；缺项只读拒因，不亮齐套预挂</span>
+      </div>
+      <div class="row lock-ref-row">
+        <label>快照 / 卷册引用<input id="route-ref" value="SNP-A" placeholder="SNP-A / VOL-A / PRM-A" /></label>
+        <button type="button" id="btn-route-load">读取路由策略</button>
+      </div>
+      <div id="route-meta" class="route-meta"></div>
+      <div id="route-panel" class="lock-panel"><p class="muted">加载路由策略…</p></div>
+    </section>
     <section class="card">
       <h2>写入本工序</h2>
       <form id="action-form" class="grid-form" data-write-only>

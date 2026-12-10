@@ -48,22 +48,46 @@ def flags_for_snap(snap_code: str) -> dict[str, Any]:
 
 def snapshot(ref: str = "") -> dict[str, Any]:
     vols = _items("volumes_svc")
+    snaps_all = _items("snaps_svc")
+    promos_all = _items("promotes_svc")
     chosen = str(ref or "")
     if not chosen:
         if any(str(row.get("vol_code") or "") == "VOL-A" for row in vols):
             chosen = "VOL-A"
         elif vols:
             chosen = str(vols[0].get("vol_code") or "")
+    else:
+        # 引用可能是卷册号、快照编号或升正编号，统一回卷册核验单，保证三页同口径。
+        if not any(str(row.get("vol_code") or "") == chosen for row in vols):
+            snap_hit = next(
+                (row for row in snaps_all if str(row.get("snap_code") or "") == chosen), None
+            )
+            if snap_hit:
+                chosen = str(snap_hit.get("vol_code") or chosen)
+            else:
+                promo_hit = next(
+                    (row for row in promos_all if str(row.get("promo_code") or "") == chosen), None
+                )
+                if promo_hit:
+                    snap_hit = next(
+                        (row for row in snaps_all
+                         if str(row.get("snap_code") or "") == str(promo_hit.get("snap_code") or "")),
+                        None,
+                    )
+                    if snap_hit:
+                        chosen = str(snap_hit.get("vol_code") or chosen)
     extents = [row for row in _items("extents_svc") if str(row.get("vol_code") or "") == chosen]
     codes = {str(row.get("ext_code") or "") for row in extents}
     punches = [row for row in _items("punches_svc") if str(row.get("ext_code") or "") in codes]
     journals = [row for row in _items("journals_svc") if str(row.get("vol_code") or "") == chosen]
     scrubs = [row for row in _items("scrubs_svc") if str(row.get("ext_code") or "") in codes]
-    snaps = [row for row in _items("snaps_svc") if str(row.get("vol_code") or "") == chosen]
+    snaps = [row for row in snaps_all if str(row.get("vol_code") or "") == chosen]
     snap_codes = {str(row.get("snap_code") or "") for row in snaps}
-    promotes = [row for row in _items("promotes_svc") if str(row.get("snap_code") or "") in snap_codes]
+    promotes = [row for row in promos_all if str(row.get("snap_code") or "") in snap_codes]
     vol = next((row for row in vols if str(row.get("vol_code") or "") == chosen), None)
     flags = flags_for_volume(chosen) if chosen else flags_from_rows(None, [], [], [], [], [])
+    from services.summary_lock import assess_order
+    summary_lock = assess_order(vol_code=chosen) if chosen else None
     layout: dict[str, Any]
     if vol:
         layout = live_used(
@@ -88,6 +112,7 @@ def snapshot(ref: str = "") -> dict[str, Any]:
         "layout": layout,
         "pin": digest,
         "readiness": promote_gate(flags),
+        "summary_lock": summary_lock,
         "flags": {
             "found": flags.get("found"),
             "volume_ready": flags.get("volume_ready"),

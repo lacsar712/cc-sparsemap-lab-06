@@ -63,6 +63,7 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     item = get_item(item_id)
     if not item:
         raise ValueError("写入后读取失败")
+    record_appendix_edge(item, actor)
     return item
 
 
@@ -90,6 +91,7 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     item = get_item(item_id)
     if not item:
         raise ValueError("记录不存在")
+    record_appendix_edge(item, actor)
     return item
 
 
@@ -111,6 +113,88 @@ def page_bundle() -> dict[str, Any]:
         "check_one": check_one(),
         "note": "升正放行负责本页写口，跨页是否可升正由映射门汇总。",
         "key_field": "promo_code",
+    }
+
+
+def record_appendix_edge(promo: dict[str, Any], actor: str = "system") -> dict[str, Any]:
+    """升正附页边：每次升正单写入/流转都留一条边，记录当时读到的缺摘要锁口径。
+
+    边里绑定该核验单当前唯一的正式出报号（若已出报）；缺项时 lock_state=locked
+    并写入拒因，任何页面/对账都能据此识别“缺项假绿”。
+    """
+    from services.summary_lock import assess_order
+
+    promo_code = str(promo.get("promo_code") or "")
+    snap_code = str(promo.get("snap_code") or "")
+    lock = assess_order(snap_code=snap_code) if snap_code else assess_order(
+        vol_code=str(promo.get("vol_code") or "")
+    )
+    order_key = str(lock.get("order_key") or "")
+    report_code = ""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT report_code FROM report_issue WHERE order_key=? AND kind='formal' "
+            "AND status='已出报' ORDER BY id DESC LIMIT 1",
+            (order_key,),
+        ).fetchone()
+        if row:
+            report_code = str(row["report_code"])
+        cur = conn.execute(
+            "INSERT INTO appendix_edge(promo_code, snap_code, order_key, report_code, "
+            "lock_state, lock_reason, actor, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                promo_code, snap_code, order_key, report_code,
+                "complete" if lock.get("complete") else "locked",
+                str(lock.get("reason") or ""),
+                actor or "system", now_iso(),
+            ),
+        )
+        edge_id = int(cur.lastrowid)
+    audit("appendix_edge", edge_id, "edge", "升正附页边 " + promo_code + " " + lock.get("state", ""), actor or "system")
+    return {"id": edge_id, "promo_code": promo_code, "order_key": order_key, "report_code": report_code,
+            "lock_state": "complete" if lock.get("complete") else "locked"}
+
+
+def appendix_view(ref: str = "") -> dict[str, Any]:
+    """升正放行附页联读：升正单 + 同一把缺摘要锁 + 正式报告 + 附页边。"""
+    from services.reports_svc import reports_for_order
+    from services.summary_lock import assess_order
+
+    code = str(ref or "").strip()
+    promo = None
+    snap_code = ""
+    vol_code = ""
+    with connect() as conn:
+        if code:
+            prow = conn.execute("SELECT * FROM promote_sign WHERE promo_code=?", (code,)).fetchone()
+            if prow:
+                promo = dict(prow)
+                snap_code = str(promo.get("snap_code") or "")
+            else:
+                srow = conn.execute("SELECT * FROM snap_pin WHERE snap_code=?", (code,)).fetchone()
+                if srow:
+                    snap_code = code
+                    vol_code = str(srow["vol_code"] or "")
+                else:
+                    vrow = conn.execute("SELECT vol_code FROM volume_book WHERE vol_code=?", (code,)).fetchone()
+                    if vrow:
+                        vol_code = code
+        edges = [dict(r) for r in conn.execute(
+            "SELECT * FROM appendix_edge WHERE promo_code=? ORDER BY id",
+            (str(promo.get("promo_code") or "") if promo else "",),
+        ).fetchall()] if promo else []
+
+    lock = assess_order(ref=code, snap_code=snap_code, vol_code=vol_code)
+    reports = reports_for_order(str(lock.get("order_key") or ""))
+    formal = [r for r in reports if r.get("kind") == "formal" and r.get("status") == "已出报"]
+    return {
+        "ref": code,
+        "promote": promo,
+        "lock": lock,
+        "formal_report": formal[-1] if formal else None,
+        "reports": reports,
+        "appendix_edges": edges,
+        "can_promote": bool(lock.get("complete")),
     }
 
 def prm_check_01() -> str:

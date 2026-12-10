@@ -114,6 +114,10 @@ def seed_data() -> None:
              ("PRM-A", "SNP-A", "值班员", "主卷待放行", "待放行", "六项齐后可升正", "seeder", ts, ts)),
             ("INSERT INTO promote_sign(promo_code, snap_code, signer, gate_note, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
              ("PRM-C", "SNP-C", "值班员", "异常卷阻断", "阻断", "区段未对齐", "seeder", ts, ts)),
+            ("INSERT INTO appendix_edge(promo_code, snap_code, order_key, report_code, lock_state, lock_reason, actor, created_at) VALUES (?,?,?,?,?,?,?,?)",
+             ("PRM-A", "SNP-A", "VOL:VOL-A", "", "complete", "扫描摘要齐套：2/2 个区段均有相符摘要，共 2 条摘要行，缺摘要锁放行", "seeder", ts)),
+            ("INSERT INTO appendix_edge(promo_code, snap_code, order_key, report_code, lock_state, lock_reason, actor, created_at) VALUES (?,?,?,?,?,?,?,?)",
+             ("PRM-C", "SNP-C", "VOL:VOL-C", "", "locked", "缺摘要锁闭合：扫描 SCR-C1 未齐：校验和不符；区段 EXT-C1 没有相符的校验扫描摘要", "seeder", ts)),
         ]
         for sql, row in rows:
             conn.execute(sql, row)

@@ -28,6 +28,20 @@
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
     </section>
+    <section class="card lock-card">
+      <div class="card-head">
+        <h2>扫描齐套灯 · 缺摘要锁</h2>
+        <span class="muted">按卷内每条区段覆盖制重算，与出报写口 / 路由策略 / 升正附页同挂一把锁</span>
+      </div>
+      <div class="row lock-ref-row">
+        <label>核验单引用（卷号 / 快照号）<input id="scan-lock-ref" value="VOL-A" placeholder="VOL-A" /></label>
+        <button type="button" id="btn-scan-lock">读取齐套灯</button>
+        <button type="button" id="btn-scan-board" class="btn-ghost">刷新全卷灯板</button>
+      </div>
+      <div id="scan-lock-panel" class="lock-panel"><p class="muted">加载锁态…</p></div>
+      <h3 class="sub-title">全部核验单灯板（点击行切换）</h3>
+      <div id="scan-lock-board" class="lock-panel"><p class="muted">加载灯板…</p></div>
+    </section>
     <section class="card">
       <h2>写入本工序</h2>
       <form id="action-form" class="grid-form" data-write-only>

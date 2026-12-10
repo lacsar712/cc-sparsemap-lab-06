@@ -51,6 +51,7 @@ window.SM = {
     let me = null;
     try { me = await this.get("/api/me"); } catch (e) { me = null; }
     if (!me || !me.user) { location.href = "/login"; return; }
+    this.user = me.user;
     const banner = document.getElementById("session-banner");
     if (banner) banner.textContent = me.user.username + " · " + me.user.role + (title ? " · " + title : "");
     if (me.user.role !== "mapper") {
@@ -94,7 +95,12 @@ window.SM = {
       body: JSON.stringify(body || {})
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || data.reason || ("HTTP " + r.status));
+    if (!r.ok) {
+      const err = new Error(data.error || data.reason || ("HTTP " + r.status));
+      err.status = r.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   },
   async api(method, url, body) {
@@ -117,6 +123,86 @@ window.SM = {
     bar.classList.remove("hidden");
     bar.classList.toggle("err", !!isErr);
     bar.textContent = text;
+  },
+  escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  },
+  // 三页共用的“缺摘要锁”唯一页态渲染：
+  // 锁闭只渲染红色拒因 + 禁用出报；齐套且未出报只渲染绿色可推进 + 可用出报；
+  // 已正式出报则只留一锤定音的最终行。缺项灯与出报灯永不同屏并写。
+  renderLockPanel(el, lock, opts) {
+    if (!el) return;
+    opts = opts || {};
+    if (!lock) { el.innerHTML = "<p class='muted'>锁态暂不可用</p>"; return; }
+    const locked = !!lock.locked;
+    const role = (this.user && this.user.role) || "";
+    const writable = role === "mapper";
+    const existing = lock.report || opts.report || null;
+    let html = "<div class='lock-banner " + (locked ? "locked" : "complete") + "'>"
+      + "<div class='lock-title'>"
+      + "<span class='light-dot " + (locked ? "red" : "green") + "'></span>"
+      + "<strong>" + this.escapeHtml(lock.label || (locked ? "缺摘要锁闭合" : "扫描摘要齐套")) + "</strong>"
+      + "<span class='chip " + (locked ? "warn" : "ok") + "'>" + (locked ? "缺项锁 · 读拒因" : "齐套 · 可推进") + "</span>"
+      + "</div>"
+      + "<p class='lock-reason'>" + this.escapeHtml(lock.reason || "") + "</p>"
+      + "<div class='lock-meter'>区段覆盖 " + Number(lock.covered_extents || 0) + "/" + Number(lock.required_extents || 0)
+      + "　相符摘要行 " + Number(lock.passed_summaries || 0) + "/" + Number(lock.scrub_total || 0)
+      + (lock.snap_code ? "　路由快照 " + this.escapeHtml(lock.snap_code) : "")
+      + (lock.route_digest ? "　钉印 " + this.escapeHtml(lock.route_digest) : "")
+      + "</div>";
+    if (locked && (lock.missing || []).length) {
+      html += "<ul class='lock-missing'>" + (lock.missing || []).slice(0, 12).map((m) =>
+        "<li><span class='chip warn'>" + this.escapeHtml(m.kind || "缺项") + "</span> "
+        + this.escapeHtml(m.ext_code || "") + " " + this.escapeHtml(m.detail || "") + "</li>"
+      ).join("") + "</ul>";
+    }
+    if (locked && (lock.bad || []).length) {
+      html += "<ul class='lock-missing'>" + (lock.bad || []).slice(0, 12).map((b) =>
+        "<li><span class='chip warn'>不符</span> " + this.escapeHtml(b.scrub_code || "") + " " + this.escapeHtml(b.detail || "") + "</li>"
+      ).join("") + "</ul>";
+    }
+    html += "</div>";
+
+    if (existing && existing.status === "已出报" && existing.kind !== "shadow") {
+      html += "<div class='lock-final'><span class='chip ok'>已正式出报 · 一锤定音</span>"
+        + "报告号 <b>" + this.escapeHtml(existing.report_code) + "</b>"
+        + (existing.issued_at || existing.created_at ? " · " + this.escapeHtml(existing.issued_at || existing.created_at) : "")
+        + "<div class='muted'>同核验单重复抢出将幂等取回本行，页态不再改口。</div></div>";
+    } else if (opts.showIssue !== false) {
+      const disabled = locked || !writable;
+      const label = opts.issueLabel || (locked ? "缺项未清 · 出报钮锁定" : "齐套 · 点击出报");
+      html += "<div class='lock-actions'>"
+        + "<button type='button' class='btn-issue' id='btn-issue-report'" + (disabled ? " disabled" : "") + ">"
+        + this.escapeHtml(label) + "</button>"
+        + (writable ? "" : "<span class='muted'>当前为只读账号，出报钮不可用</span>")
+        + "</div>";
+    }
+    el.innerHTML = html;
+    const btn = document.getElementById("btn-issue-report");
+    if (btn && opts.onIssue) {
+      btn.onclick = () => { if (!btn.disabled) opts.onIssue(lock); };
+    }
+  },
+  renderLockBoard(el, board, onPick) {
+    if (!el) return;
+    const units = (board && board.units) || [];
+    if (!units.length) { el.innerHTML = "<p class='muted'>没有卷册核验单</p>"; return; }
+    el.innerHTML = "<div class='lock-board'>" + units.map((u) => {
+      const locked = !!u.locked;
+      const report = u.report || null;
+      return "<button type='button' class='lock-row " + (locked ? "is-locked" : "is-complete") + "' data-vol='" + this.escapeHtml(u.vol_code) + "'>"
+        + "<span class='light-dot " + (locked ? "red" : "green") + "'></span>"
+        + "<span class='lock-row-name'>" + this.escapeHtml(u.vol_code) + "</span>"
+        + "<span class='chip " + (locked ? "warn" : "ok") + "'>" + (locked ? "未齐" : "齐套") + "</span>"
+        + "<span class='muted'>" + Number(u.covered_extents || 0) + "/" + Number(u.required_extents || 0) + " 区段"
+        + (report ? " · 已出报 " + this.escapeHtml(report.report_code) : "") + "</span>"
+        + "</button>";
+    }).join("") + "</div>";
+    el.querySelectorAll(".lock-row").forEach((row) => {
+      row.onclick = () => { if (onPick) onPick(row.getAttribute("data-vol")); };
+    });
   }
 };
 SM.wireChrome();

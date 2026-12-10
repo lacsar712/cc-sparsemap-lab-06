@@ -115,6 +115,62 @@ def page_bundle() -> dict[str, Any]:
         "key_field": "snap_code",
     }
 
+
+def route_policy(ref: str = "", snap_code: str = "", vol_code: str = "") -> dict[str, Any]:
+    """快照钉路由策略的唯一读口。
+
+    路由钉在快照所属卷的区段布局与钉印摘要上，齐套灯与缺摘要锁同口径：
+    扫描未齐时只回拒因（locked），严禁亮“齐套预挂”绿灯或抢占签发槽。
+    """
+    from services.summary_lock import assess_order
+
+    code = str(snap_code or ref or "").strip()
+    vol = str(vol_code or "").strip()
+    snap = None
+    with connect() as conn:
+        if code:
+            snap = conn.execute(
+                "SELECT * FROM snap_pin WHERE snap_code=?", (code,)
+            ).fetchone()
+        if snap is None and vol:
+            snap = conn.execute(
+                "SELECT * FROM snap_pin WHERE vol_code=? ORDER BY id DESC LIMIT 1", (vol,)
+            ).fetchone()
+        if snap is None and code and not vol:
+            vrow = conn.execute(
+                "SELECT vol_code FROM volume_book WHERE vol_code=?", (code,)
+            ).fetchone()
+            if vrow:
+                vol = code
+
+    snap_dict = dict(snap) if snap is not None else None
+    if snap_dict:
+        vol = str(snap_dict.get("vol_code") or vol)
+        code = str(snap_dict.get("snap_code") or code)
+
+    lock = assess_order(vol_code=vol, snap_code=code if snap_dict else "")
+    pinned = bool(snap_dict and str(snap_dict.get("status") or "") == "已钉住")
+    return {
+        "service": "snaps_svc",
+        "title": "快照钉路由策略",
+        "ref": ref or code or vol,
+        "snap": snap_dict,
+        "snap_code": code,
+        "vol_code": lock.get("vol_code") or vol,
+        "route_digest": lock.get("route_digest") or "",
+        "pinned": pinned,
+        "route_ready": bool(pinned and lock.get("complete")),
+        # 硬口径：路由策略永远不自行预挂齐套，灯色只来自缺摘要锁。
+        "pre_green": False,
+        "light": {
+            "state": lock.get("state"),
+            "tone": lock.get("tone"),
+            "label": lock.get("label"),
+        },
+        "reason": lock.get("reason"),
+        "lock": lock,
+    }
+
 def snp_check_01() -> str:
     """值班核对 01：快照钉对照卷内容量、区段粒度与打洞回收。"""
     s = summarize()

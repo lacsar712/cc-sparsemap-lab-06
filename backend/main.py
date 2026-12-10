@@ -6,6 +6,7 @@ import os
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from http_core import boot, handle
 
@@ -30,7 +31,11 @@ def create_app() -> FastAPI:
                 body = {}
         cookies = dict(request.cookies)
         headers = {k: v for k, v in request.headers.items()}
-        st, raw, ct, set_c, del_c, redir = handle(request.method, full, body, cookies, headers)
+        # handle 是同步 SQLite 写链路；放到线程池执行，双台并发抢出才能真正并行
+        # 竞争同一把库锁/签发槽，而不是被事件循环串行化。
+        st, raw, ct, set_c, del_c, redir = await run_in_threadpool(
+            handle, request.method, full, body, cookies, headers
+        )
         if redir:
             return RedirectResponse(redir, status_code=302)
         resp = Response(content=raw, status_code=st, media_type=ct)

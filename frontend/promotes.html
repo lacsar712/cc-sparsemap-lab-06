@@ -28,6 +28,24 @@
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
     </section>
+    <section class="card lock-card">
+      <div class="card-head">
+        <h2>一致性出报附页 · 缺摘要锁</h2>
+        <span class="muted">校验扫描 / 快照钉 / 升正放行 同挂一把锁</span>
+      </div>
+      <div class="row lock-ref-row">
+        <label>核验单引用（卷号 / 快照号 / 升正号）<input id="lock-ref" value="VOL-A" placeholder="VOL-A / SNP-A / PRM-A" /></label>
+        <button type="button" id="btn-lock-load">读取锁态</button>
+        <button type="button" id="btn-reconcile" class="btn-ghost">三面对账</button>
+        <span id="reconcile-badge" class="chip">未对账</span>
+      </div>
+      <div id="lock-panel" class="lock-panel">
+        <p class="muted">加载锁态…</p>
+      </div>
+      <h3 class="sub-title">正式报告台账（report_issue）</h3>
+      <div id="issue-table"></div>
+      <pre id="reconcile-out" class="mono reconcile-out hidden"></pre>
+    </section>
     <section class="card">
       <h2>写入本工序</h2>
       <form id="action-form" class="grid-form" data-write-only>
@@ -52,6 +70,7 @@
       </div>
       <pre id="cross-out" class="mono"></pre>
       <div id="readiness-box" class="muted"></div>
+      <div id="cross-lock" class="lock-panel"></div>
     </section>
 
     <section class="card">
